@@ -7,17 +7,27 @@ It refuses while any pass is unfinished. results.json names questions by the ben
 text or answers.
 """
 import argparse
+import collections
 import csv
 import itertools
 import json
 import os
+import random
 import subprocess
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 RIGHT_IN_A, RIGHT_IN_B = 4, 1
 MISLED, DATA_SETS = 10, 5
 COUNTS_AS_WRONG = {"timeout", "invalid", "no_output"}
+
+
+class Answer(NamedTuple):
+    right: bool
+    score: float
+    failed: bool = False
+    partial: bool = False
 
 
 def scored(a, folder):
@@ -28,48 +38,65 @@ def scored(a, folder):
     for row in rows:
         failed = row["run_status"] in COUNTS_AS_WRONG
         score = float(row["score"]) if row["dataset"] == "kramabench" else float(row["passed"])
-        answers[row["uid"]] = (not failed and bool(row["passed"]), 0.0 if failed else score, failed)
+        answers[row["uid"]] = Answer(not failed and bool(row["passed"]), 0.0 if failed else score, failed,
+                                     row["run_status"] == "partial")
     return answers
 
 
 def changes(passes):
     pairs = list(itertools.combinations(passes, 2))
-    return sum(x[u][0] != y[u][0] for x, y in pairs for u in x) / sum(len(x) for x, _ in pairs)
+    return sum(x[u].right != y[u].right for x, y in pairs for u in x) / sum(len(x) for x, _ in pairs)
 
 
-def permutation_p(differences):
-    import random
+def permutation_p(differences, data_set):
+    """How often a difference this large comes from chance: each data set's questions share an ontology, so they
+    change sign together."""
     rng = random.Random(0)
-    observed = abs(sum(differences))
+    by_set = collections.defaultdict(float)
+    for question, difference in differences.items():
+        by_set[data_set[question]] += difference
+    observed = abs(sum(by_set.values()))
     if observed == 0:
         return 1.0
-    reached = sum(abs(sum(d if rng.random() < 0.5 else -d for d in differences)) >= observed - 1e-12
+    reached = sum(abs(sum(d if rng.random() < 0.5 else -d for d in by_set.values())) >= observed - 1e-12
                   for _ in range(10000))
     return (reached + 1) / 10001
 
 
+def reliably(better, worse, question):
+    """Right in at least 4 of 5 passes of `better`, and in at most 1 of `worse` even if every session of `worse` that
+    failed had been right, so failed sessions alone never decide it."""
+    right = sum(p[question].right for p in better)
+    at_most = sum(p[question].right or p[question].failed for p in worse)
+    return right >= RIGHT_IN_A and at_most <= RIGHT_IN_B
+
+
 def outcome(a_passes, b_passes, invalid):
+    conditions = {"A": a_passes, "B": b_passes}
     questions = sorted(a_passes[0])
-    right = {u: (sum(p[u][0] for p in a_passes), sum(p[u][0] for p in b_passes)) for u in questions}
     data_set = {u: u.rsplit("/", 1)[0] for u in questions}
-    misled = [u for u, (x, y) in right.items() if x >= RIGHT_IN_A and y <= RIGHT_IN_B]
-    fixed = [u for u, (x, y) in right.items() if y >= RIGHT_IN_A and x <= RIGHT_IN_B]
+    misled = [u for u in questions if reliably(a_passes, b_passes, u)]
+    fixed = [u for u in questions if reliably(b_passes, a_passes, u)]
     from_sets = {data_set[u] for u in misled}
-    mean = {c: {u: sum(p[u][1] for p in ps) / len(ps) for u in questions} for c, ps in (("A", a_passes), ("B", b_passes))}
-    differences = [mean["B"][u] - mean["A"][u] for u in questions]
+    mean = {c: {u: sum(p[u].score for p in ps) / len(ps) for u in questions} for c, ps in conditions.items()}
+    differences = {u: mean["B"][u] - mean["A"][u] for u in questions}
+
+    def count(kind):
+        return {c: sum(getattr(p[u], kind) for p in ps for u in questions) for c, ps in conditions.items()}
+
     return {
-        "go_on": len(misled) >= MISLED and len(from_sets) >= DATA_SETS,
+        "enough_misled": len(misled) >= MISLED and len(from_sets) >= DATA_SETS,
         "questions": len(questions),
         "misled": misled, "misled_data_sets": len(from_sets),
         "misled_with_an_ontology_marked_invalid": sum(data_set[u] in invalid for u in misled),
         "fixed": fixed,
         "average_score": {c: round(100 * sum(m.values()) / len(questions), 1) for c, m in mean.items()},
-        "difference": round(100 * sum(differences) / len(questions), 1),
-        "difference_p": round(permutation_p(differences), 4),
-        "answers_that_change_between_runs": {"A": round(changes(a_passes), 3), "B": round(changes(b_passes), 3)},
-        "answers_wrong_for_a_failed_session": {c: sum(p[u][2] for p in ps for u in questions)
-                                               for c, ps in (("A", a_passes), ("B", b_passes))},
-        "right_of_5": {u: {"A": x, "B": y} for u, (x, y) in right.items()},
+        "difference": round(100 * sum(differences.values()) / len(questions), 1),
+        "difference_p": round(permutation_p(differences, data_set), 4),
+        "answers_that_change_between_runs": {c: round(changes(ps), 3) for c, ps in conditions.items()},
+        "answers_wrong_for_a_failed_session": count("failed"),
+        "answers_from_a_session_that_wrote_only_some": count("partial"),
+        "right_of_5": {u: {c: sum(p[u].right for p in ps) for c, ps in conditions.items()} for u in questions},
     }
 
 
@@ -86,7 +113,7 @@ def main():
                  f"finish them with run.py.")
     with open(a.data / "predicted-ontologies/t1/summary.csv", encoding="utf-8") as rows:
         invalid = {f"{r['dataset']}/{r['unit']}" for r in csv.DictReader(rows)
-                   if (r["method"], r["model"], r["status"]) == ("claude", "claude", "invalid")}
+                   if (f"{r['method']}-{r['model']}", r["status"]) == (plan["agent"], "invalid")}
     os.environ["EOB_DATA_DIR"] = str(a.data)
     passes = {c: [scored(a, f) for f in fs] for c, fs in folders.items()}
     result = {"plan": plan, **outcome(passes["A"], passes["B"], invalid)}

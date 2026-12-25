@@ -9,42 +9,64 @@ treats the rest as guesses. That's worth testing only if unmarked ontologies do 
 
 ## The conditions
 
-Claude Code with Claude Opus 5.5 answers the benchmark's questions, 5 times in each condition:
+Codex with GPT-6.1 answers the benchmark's questions, 5 times in each condition:
 
 - **A:** the raw files only.
 - **B:** the raw files, and the ontology the same agent built from them, as the paper's authors published it
-  (`predicted-ontologies/t1`, configuration `claude-claude`).
+  (`predicted-ontologies/t1`, configuration `codex-gpt`).
+
+**Why this agent.** The paper's exact p-values give how many answers changed between raw files and its own ontology, run once each:
+
+| Agent | Right to wrong | Wrong to right | Its p-value |
+|---|---|---|---|
+| Codex, GPT-6.1 | 19 | 10 | 0.1360 |
+| Claude Code, Opus 5.5 | 9 | 14 | 0.4049 |
+
+The counts aren't in the paper. They're the ones that fit its p-values and averages, and they include the answers that
+changed by luck. The rule below asks for 10 misled questions, which Claude Code would probably miss whatever is true.
+`run.py` can run either, but a stop with Claude Code would say little.
 
 ## The rule
 
-A question is **misled** if A is right in at least 4 of its 5 runs and B in at most 1.
+A question is **misled** if A is right in at least 4 of its 5 runs and B in at most 1. A failed session of B counts here
+as if it had been right, so failures alone never make a question misled.
 
-**Go on to test marked claims only if at least 10 questions are misled, from at least 5 different data sets.** Otherwise
-stop, and publish that.
+**Go on to test marked claims only if both hold.** Otherwise stop, and publish that.
+
+1. **At least 10 questions are misled, from at least 5 different data sets.** `score.py` decides this.
+2. **At least 10 of the misled questions trace to a false claim.** For each one, B's wrong runs are read, and the claim
+   in the ontology that the agent followed is named, with what the data says instead. An ontology can also hurt by
+   taking up attention or cutting exploration short, and marking claims wouldn't fix that. How many of those claims a
+   check against the data would have caught is reported too.
 
 These are also reported, and decide nothing:
 
 - each condition's average score, and the difference;
 - the opposite count, questions B reliably gets right and A reliably gets wrong;
-- how often an answer changes between two runs of the same condition.
+- how often an answer changes between two runs of the same condition;
+- how many answers were wrong because a session failed, and how many came from one that wrote only some of its answers.
+
+The p-value for the difference flips signs by data set, not by question, since a data set's questions share an ontology.
 
 ## How it's run
 
 - **The harness is the benchmark's own, unchanged:** [HKUST-KnowComp/OntologyBench](https://github.com/HKUST-KnowComp/OntologyBench)
   at commit `6988e1e03417bf6290d4aa7c195387dc3e5504b5`, with high effort, at most 5 questions a session and 30 minutes a
   session. It has no setting for repeats, so each pass has a folder of its own.
-- **Passes alternate,** A then B, so a change in the model's service over time falls on both.
-- **The model is `claude-opus-5-5`.** The harness's own name for it, `claude-opus-5.5`, isn't one the API knows, so it's
-  set by the harness's `EOB_CLI_MODEL_CLAUDE_CLAUDE`.
-- **Recorded, and the same for every pass:** Claude Code's version, the model that answered and the harness's commit.
+- **Passes alternate,** A then B, and the next time B then A, so a change in the model's service falls on both.
+- **The model is `gpt-6.1-sol`,** the harness's own setting for this agent.
+- **Recorded, and the same for every pass:** the agent's version, the model that answered and the harness's commit.
   `build_lake.py` checks the data against the benchmark's own list of hashes.
-- **The agent gets a clean environment:** an empty home folder, and none of the caller's credentials but the model's key.
-- **310 of the 311 questions are used.** The other's data set has no published ontology for this agent, and the harness
-  would run it as raw files without saying so.
-- **The 11 data sets whose published ontology is marked invalid are kept,** as the paper kept them, and also reported
-  apart.
+- **Each session runs in a container that holds its own folder and nothing else of the benchmark's.** The harness's
+  settings name the folder that holds the answers, and its audit doesn't notice a read through them. In the container
+  there are no such settings, answers, other sessions or credentials but the model's key, and `run.py` checks that
+  before it starts. The harness's audit still runs.
+- **The Python tools the harness promises the agent are all installed.** Its own list leaves out five of them, which
+  [requirements-extra.txt](requirements-extra.txt) pins. We don't know whether the paper's agents had them.
+- **All 311 questions are used.** The 9 questions from the 2 data sets whose published ontology is marked invalid are
+  kept, as the paper kept them, and also reported apart.
 - **A session that times out, writes no answer or fails the harness's audit is run once more.** If it fails again, its
-  questions count as wrong, and the number is reported for each condition. Where Claude Code itself ends with an error,
+  questions count as wrong, and the number is reported for each condition. Where the agent itself ends with an error,
   such as an outage, everything stops until that's put right, since it says nothing about the ontology.
 - **A question is right where the harness's evaluator says it passed.** Averages use the source benchmarks' own scores,
   as the paper's do.
@@ -66,14 +88,16 @@ Up to 5 questions share a session, so their answers may change together. From 12
 | 21% | separately | 4.6 | 1.6% | 1.6% |
 | 21% | together | 4.6 | 13.5% | 3.0% |
 
-The 9.7% comes from the paper's 95% band for reruns, ±4.4 points on 193 questions. The 21% comes from its p-value for its
-noisiest agent. Both are our estimates, since its results for each question aren't published.
+The 9.7% comes from the paper's 95% band for reruns, ±4.4 points on 193 questions. The counts above are 9.3% of the
+questions for GPT-6.1. Its p-value also fits 39 and 26, which is 21%, so that's the worst case here. All are estimates,
+since the paper's results for each question aren't published.
 [chance.py](chance.py) makes the table.
 
 ## What it can't show
 
-- **Other agents.** The paper counted 9 misled questions for this one, and 18 for each of two others. A stop here says
-  this pair shows too little harm, not that no agent is misled.
+- **Other agents.** A stop here says this one shows too little harm, not that no agent is misled.
+- **Another ontology by the same agent.** Each data set has one published ontology, so this tests those, not what the
+  agent would build another time.
 - **Partial harm.** An answer that goes from always right to right half the time is usually not counted. The difference
   in averages would show it, if there's enough of it.
 
