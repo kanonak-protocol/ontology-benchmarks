@@ -33,6 +33,16 @@ TOOLS = ("pandas", "pyarrow", "duckdb", "openpyxl", "scipy", "sklearn", "cdflib"
 CERTIFICATES = ("/etc/ssl/certs", "/usr/share/ca-certificates", "/usr/local/share/ca-certificates")
 NETWORK = ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "SSL_CERT_FILE",
            "NODE_EXTRA_CA_CERTS", "NODE_USE_ENV_PROXY")
+REACHES = """
+import urllib.error, urllib.request
+try:
+    urllib.request.urlopen("https://huggingface.co", timeout=10)
+    print("reached")
+except urllib.error.HTTPError:
+    print("reached")
+except OSError:
+    print("refused")
+"""
 FAILED = {"timeout", "invalid", "no_output"}
 # The harness starts this as if it were the agent, in the session's folder. Each session gets a home folder of its own,
 # so it can't read another's, and its log is then put where the harness looks for it, after a timeout too.
@@ -80,6 +90,24 @@ def container(a, agent, home, session, own_home):
             *(f"--env={name}" for name in NETWORK if name in os.environ), IMAGE]
 
 
+def check_codex_sandbox(run, codex):
+    """Stops unless Codex's own sandbox runs a command and keeps it off the network, as the harness asks of it. Without
+    the first every command fails, in both conditions, and only the scores show it. The benchmark's answers are public,
+    so without the second a command could fetch them. The same command must get through outside the sandbox, or its
+    refusal inside would say nothing."""
+    ask = ["python3", "-c", REACHES]
+    sandboxed = [codex, "sandbox", "-c", 'sandbox_mode="workspace-write"', "-c",
+                 "sandbox_workspace_write.network_access=false"]
+    for name, command, expected in (
+            ("run a command", [*sandboxed, "sh", "-c", "echo works > tried && cat tried"], "works"),
+            ("be the only thing between a command and the network", ask, "reached"),
+            ("keep a command off the network", [*sandboxed, *ask], "refused")):
+        said = run(*command)
+        if said.splitlines()[-1:] != [expected]:
+            sys.exit(f"Codex's sandbox should {name} in its container, and trying it should end in {expected!r}. It "
+                     f"said:\n{said}")
+
+
 def refuse_a_leak(a, agent, home):
     """Stops unless a session's container is without the benchmark's folders and settings, and can run its tools."""
     with tempfile.TemporaryDirectory(dir=a.out) as session, tempfile.TemporaryDirectory(dir=a.out) as own_home:
@@ -91,12 +119,9 @@ def refuse_a_leak(a, agent, home):
         version = subprocess.run([*container(a, agent, home, session, own_home), a.binary, "--version"], text=True,
                                  check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.strip()
         if agent["method"] == "codex":
-            # Without its own sandbox every command Codex runs fails, in both conditions, and only the scores show it.
-            tried = subprocess.run([*container(a, agent, home, session, own_home), a.binary, "sandbox", "-c",
-                                    'sandbox_mode="workspace-write"', "sh", "-c", "echo works > tried && cat tried"],
-                                   text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout.strip()
-            if tried.splitlines()[-1:] != ["works"]:
-                sys.exit(f"Codex's own sandbox doesn't run a command in its container, and said:\n{tried}")
+            check_codex_sandbox(lambda *command: subprocess.run(
+                [*container(a, agent, home, session, own_home), *command], text=True, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT).stdout.strip(), a.binary)
     if found:
         sys.exit(f"The agent's container should hold only its session and run the harness's Python tools, and:\n{found}")
     return version
@@ -241,6 +266,8 @@ def main():
     plan = {
         "agent": a.agent, "questions": len(questions), "passes": 1 if a.trial else PASSES, "model": agent["model"],
         "agent_version": version,
+        "image": subprocess.run(["podman", "image", "inspect", "--format", "{{.Id}}", IMAGE], text=True, check=True,
+                                stdout=subprocess.PIPE).stdout.strip(),
         "harness": subprocess.run(["git", "rev-parse", "HEAD"], cwd=a.harness, text=True, check=True,
                                   stdout=subprocess.PIPE).stdout.strip(),
     }

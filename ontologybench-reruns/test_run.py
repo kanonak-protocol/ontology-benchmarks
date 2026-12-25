@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from run import answered_by_another, order, questions_with_an_ontology, set_aside_failures
+from run import answered_by_another, check_codex_sandbox, order, questions_with_an_ontology, set_aside_failures
 
 
 class Failures(unittest.TestCase):
@@ -66,6 +66,30 @@ class Models(unittest.TestCase):
     def test_a_failed_session_may_name_none_but_not_another(self):
         self.assertEqual(self.named([], "invalid"), [])
         self.assertEqual(self.named(["other"], "invalid"), ["odd: ['other']"])
+
+
+class Sandbox(unittest.TestCase):
+    def check(self, inside="works", outside="reached", network="refused"):
+        def run(*command):
+            if command[0] != "codex":
+                return outside
+            return inside if "sh" in command else network
+        check_codex_sandbox(run, "codex")
+
+    def test_a_sandbox_that_works(self):
+        self.check()
+
+    def test_stops_where_a_command_does_not_run(self):
+        with self.assertRaisesRegex(SystemExit, "should run a command.*\n.*loopback"):
+            self.check(inside="bwrap: loopback: Failed")
+
+    def test_stops_where_a_command_reaches_the_network(self):
+        with self.assertRaisesRegex(SystemExit, "keep a command off the network"):
+            self.check(network="reached")
+
+    def test_stops_where_nothing_reaches_the_network_so_a_refusal_says_nothing(self):
+        with self.assertRaisesRegex(SystemExit, "the only thing between"):
+            self.check(outside="refused")
 
 
 class Questions(unittest.TestCase):
