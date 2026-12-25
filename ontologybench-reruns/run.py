@@ -90,6 +90,13 @@ def refuse_a_leak(a, agent, home):
                                text=True, stdout=subprocess.PIPE).stdout.strip()
         version = subprocess.run([*container(a, agent, home, session, own_home), a.binary, "--version"], text=True,
                                  check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.strip()
+        if agent["method"] == "codex":
+            # Without its own sandbox every command Codex runs fails, in both conditions, and only the scores show it.
+            tried = subprocess.run([*container(a, agent, home, session, own_home), a.binary, "sandbox", "-c",
+                                    'sandbox_mode="workspace-write"', "sh", "-c", "echo works > tried && cat tried"],
+                                   text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout.strip()
+            if tried.splitlines()[-1:] != ["works"]:
+                sys.exit(f"Codex's own sandbox doesn't run a command in its container, and said:\n{tried}")
     if found:
         sys.exit(f"The agent's container should hold only its session and run the harness's Python tools, and:\n{found}")
     return version
@@ -130,6 +137,13 @@ def sessions(folder):
 def ended_in_error(session):
     info = json.loads((session / "cli-info.json").read_text(encoding="utf-8"))
     return info["exit"] != 0 and not info["timed_out"]
+
+
+def answered_by_another(results, model):
+    """The sessions that name any model but `model`, or none, and what they name. One that failed twice may name none:
+    it was stopped, and its answers count as wrong."""
+    return [f"{session.name}: {run['models_used'] or 'no model'}" for session, run in results.items()
+            if set(run["models_used"]) != {model} and (run["models_used"] or run["status"] not in FAILED)]
 
 
 def set_aside_failures(folder, first):
@@ -186,12 +200,12 @@ def run_condition(a, agent, env, out, name, condition, blind, expected):
     if asked != expected:
         sys.exit(f"{folder} holds {len(asked)} questions, and {len(expected)} were expected: "
                  f"{sorted(expected ^ asked)[:5]}. Run this again to run what is missing.")
-    models = {m for run in results.values() for m in run["models_used"]}
-    if agent["model"] not in models:
-        sys.exit(f"{folder} was to be answered by {agent['model']}, and {a.agent} says {sorted(models)} "
-                 f"answered.")
+    others = answered_by_another(results, agent["model"])
+    if others:
+        sys.exit(f"Every session of {folder} was to be answered by {agent['model']} alone, and {len(others)} say "
+                 f"otherwise, such as {others[0]}. Find out why, delete those sessions, and run this again.")
     run_again = len(list(first.iterdir())) if first.exists() else 0
-    done.write_text(json.dumps({"sessions": len(results), "run_again": run_again, "models_used": sorted(models)}))
+    done.write_text(json.dumps({"sessions": len(results), "run_again": run_again}))
 
 
 def order(number):

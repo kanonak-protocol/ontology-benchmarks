@@ -34,10 +34,13 @@ as if it had been right, so failures alone never make a question misled.
 **Go on to test marked claims only if both hold.** Otherwise stop, and publish that.
 
 1. **At least 10 questions are misled, from at least 5 different data sets.** `score.py` decides this.
-2. **At least 10 of the misled questions trace to a false claim.** For each one, B's wrong runs are read, and the claim
-   in the ontology that the agent followed is named, with what the data says instead. An ontology can also hurt by
-   taking up attention or cutting exploration short, and marking claims wouldn't fix that. How many of those claims a
-   check against the data would have caught is reported too.
+2. **At least 10 of the misled questions trace to a false claim.** An ontology can also hurt by taking up attention or
+   cutting exploration short, and marking claims wouldn't fix that. A question traces to one only if all of these hold:
+   - **The same false claim is followed in at least 3 of B's wrong runs,** since one run can go wrong for any reason.
+   - **A query on the data shows the claim is false.** The query is kept with the result, so anyone can run it again.
+   - **Two people, reading separately, both find it.** One they disagree on doesn't count.
+
+   How many of those claims a check against the data would have caught is reported too.
 
 These are also reported, and decide nothing:
 
@@ -55,12 +58,13 @@ The p-value for the difference flips signs by data set, not by question, since a
   session. It has no setting for repeats, so each pass has a folder of its own.
 - **Passes alternate,** A then B, and the next time B then A, so a change in the model's service falls on both.
 - **The model is `gpt-6.1-sol`,** the harness's own setting for this agent.
-- **Recorded, and the same for every pass:** the agent's version, the model that answered and the harness's commit.
+- **Recorded, and the same for every pass:** the agent's version, the model and the harness's commit. Every session must
+  have been answered by that model alone, or the pass stops.
   `build_lake.py` checks the data against the benchmark's own list of hashes.
 - **Each session runs in a container that holds its own folder and nothing else of the benchmark's.** The harness's
   settings name the folder that holds the answers, and its audit doesn't notice a read through them. In the container
-  there are no such settings, answers, other sessions or credentials but the model's key, and `run.py` checks that
-  before it starts. The harness's audit still runs.
+  there are no such settings, answers, other sessions or credentials but the model's key. `run.py` checks that before it
+  starts, and that Codex's own sandbox runs a command there. The harness's audit still runs.
 - **The Python tools the harness promises the agent are all installed.** Its own list leaves out five of them, which
   [requirements-extra.txt](requirements-extra.txt) pins. We don't know whether the paper's agents had them.
 - **All 311 questions are used.** The 9 questions from the 2 data sets whose published ontology is marked invalid are

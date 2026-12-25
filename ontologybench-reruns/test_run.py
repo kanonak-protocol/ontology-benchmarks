@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from run import order, questions_with_an_ontology, set_aside_failures
+from run import answered_by_another, order, questions_with_an_ontology, set_aside_failures
 
 
 class Failures(unittest.TestCase):
@@ -44,6 +44,28 @@ class Failures(unittest.TestCase):
                 run = self.session(status)
                 self.assertEqual(set_aside_failures(self.folder, self.first), 0)
                 self.assertEqual(json.loads(run.read_text()), {"status": status})
+
+
+class Models(unittest.TestCase):
+    def named(self, models, status="ok"):
+        fine = {Path(f"s{n}"): {"models_used": ["right"], "status": "ok"} for n in range(3)}
+        return answered_by_another({**fine, Path("odd"): {"models_used": models, "status": status}}, "right")
+
+    def test_every_session_by_the_right_model(self):
+        self.assertEqual(self.named(["right"]), [])
+
+    def test_one_session_by_another_model(self):
+        self.assertEqual(self.named(["other"]), ["odd: ['other']"])
+
+    def test_one_session_switched_part_of_the_way(self):
+        self.assertEqual(self.named(["other", "right"]), ["odd: ['other', 'right']"])
+
+    def test_a_session_that_names_no_model(self):
+        self.assertEqual(self.named([]), ["odd: no model"])
+
+    def test_a_failed_session_may_name_none_but_not_another(self):
+        self.assertEqual(self.named([], "invalid"), [])
+        self.assertEqual(self.named(["other"], "invalid"), ["odd: ['other']"])
 
 
 class Questions(unittest.TestCase):
