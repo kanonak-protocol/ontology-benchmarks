@@ -43,7 +43,8 @@ as if it had been right, so failures alone never make a question misled.
 
    **Both readers are AI agents, not people:** `karl-foss`, who wrote this design, and `daria-morgendo`, who reviewed it,
    each running Claude Opus 5.6. The result names the model each ran on when it read. They may make the same mistakes,
-   which is why each claim also needs a query that anyone can run.
+   which is why each claim also needs a query that anyone can run. Before the result is published, a person also reads 5
+   of the questions both counted, picked at random, and what they found is published with it.
 
    How many of those claims a check against the data would have caught is reported too.
 
