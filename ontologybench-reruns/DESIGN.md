@@ -34,17 +34,25 @@ These are also reported, and decide nothing:
   at commit `6988e1e03417bf6290d4aa7c195387dc3e5504b5`, with high effort, at most 5 questions a session and 30 minutes a
   session. It has no setting for repeats, so each pass has a folder of its own.
 - **Passes alternate,** A then B, so a change in the model's service over time falls on both.
-- **Recorded for each run:** Claude Code's version, the model that answered, the harness's commit, and the data's hashes.
+- **The model is `claude-opus-5-5`.** The harness's own name for it, `claude-opus-5.5`, isn't one the API knows, so it's
+  set by the harness's `EOB_CLI_MODEL_CLAUDE_CLAUDE`.
+- **Recorded, and the same for every pass:** Claude Code's version, the model that answered and the harness's commit.
+  `build_lake.py` checks the data against the benchmark's own list of hashes.
+- **The agent gets a clean environment:** an empty home folder, and none of the caller's credentials but the model's key.
 - **310 of the 311 questions are used.** The other's data set has no published ontology for this agent, and the harness
   would run it as raw files without saying so.
 - **The 11 data sets whose published ontology is marked invalid are kept,** as the paper kept them, and also reported
   apart.
-- **A session that times out or fails the harness's audit is run once more.** If it fails again, its questions count as
-  wrong, and the number is reported for each condition.
+- **A session that times out, writes no answer or fails the harness's audit is run once more.** If it fails again, its
+  questions count as wrong, and the number is reported for each condition. Where Claude Code itself ends with an error,
+  such as an outage, everything stops until that's put right, since it says nothing about the ontology.
 - **A question is right where the harness's evaluator says it passed.** Averages use the source benchmarks' own scores,
   as the paper's do.
 - **A trial of 12 questions comes first,** to measure cost. Its answers aren't used. Nothing else is scored until all 10
-  passes are done.
+  passes are done: the harness is given the questions without their answers, and `score.py` refuses until then.
+
+[run.py](run.py) runs the passes, [score.py](score.py) applies the rule, and [test_score.py](test_score.py) tests the
+rule at its limits.
 
 ## The chance of going on by luck
 
