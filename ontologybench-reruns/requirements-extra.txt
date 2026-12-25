@@ -1,0 +1,6 @@
+# The harness tells the agent its Python has these, and its own requirements-agent.txt leaves them out.
+cdflib==1.3.17
+geopandas==1.2.1
+pyogrio==0.13.0
+scikit-learn==1.10.0
+scipy==1.18.1
